@@ -22,7 +22,7 @@
  * ------------------------------------------------------------------------- */
 
 /** Número máximo de slots de conexión concurrentes permitidos por worker. */
-#define MAX_SLOTS           256
+#define MAX_SLOTS           2048
 
 /** Número máximo de workers (hilos POSIX). */
 #define MAX_WORKERS         64

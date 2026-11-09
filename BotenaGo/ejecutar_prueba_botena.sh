@@ -1,5 +1,9 @@
 #!/bin/bash
 
+# Forzar localización C para usar puntos (.) en los decimales de awk, printf y date
+export LC_ALL=C
+export LC_NUMERIC=C
+
 # Solicitud previa de sudo para evitar interrupciones visuales
 sudo -v
 
@@ -8,7 +12,6 @@ MEM_LIMIT_RAW="${2:-64m}"
 DURACION="${3:-15}"
 
 CONTAINER_NAME="bench_runner"
-# Obtener el directorio donde está alojado el script
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SUBFOLDER="${BINARIO}-${MEM_LIMIT_RAW}"
 BASE_DIR="${SCRIPT_DIR}/BenchmarksGo/${SUBFOLDER}"
@@ -17,7 +20,7 @@ BASE_DIR="${SCRIPT_DIR}/BenchmarksGo/${SUBFOLDER}"
 nc -l -k 9090 > /dev/null 2>&1 &
 NC_PID=$!
 
-# Asegurar que netcat y el contenedor se cierren al terminar o cancelar la prueba
+# Limpieza completa al terminar o presionar Ctrl+C
 cleanup() {
     echo -e "\n[!] Deteniendo contenedor y guardando log parcial..."
     sudo docker stop "$CONTAINER_NAME" > /dev/null 2>&1
@@ -37,6 +40,17 @@ elif [[ "$ARCH_UPPER" == *"MIPS"* ]]; then
     ARCH="MIPS"
 else
     ARCH="AMD64"
+fi
+
+# Configuración del emulador QEMU según la arquitectura objetivo
+QEMU_MOUNT=""
+CMD_PREFIX=""
+if [[ "$ARCH" == "MIPS" ]]; then
+    QEMU_MOUNT="-v /usr/bin/qemu-mipsel-static:/usr/bin/qemu-mipsel-static:ro"
+    CMD_PREFIX="qemu-mipsel-static "
+elif [[ "$ARCH" == "ARMV7" ]]; then
+    QEMU_MOUNT="-v /usr/bin/qemu-arm-static:/usr/bin/qemu-arm-static:ro"
+    CMD_PREFIX="qemu-arm-static "
 fi
 
 MEM_LIMIT_NUM=$(echo "$MEM_LIMIT_RAW" | grep -o -E '[0-9]+')
@@ -64,7 +78,7 @@ printf "%-19s | %-7s | %-8s | %-8s | %-11s | %-11s | %-10s | %-7s\n" \
     "Timestamp" "Elapsed" "RAM (MB)" "RAM Max" "Net RX (MB)" "Net TX (MB)" "UCA Active" "UCA Max"
 echo "--------------------------------------------------------------------------------------------------------------"
 
-sudo docker run -d --rm --name "$CONTAINER_NAME" -w /app --net=host --memory="$MEM_LIMIT_RAW" --memory-swap="$MEM_LIMIT_RAW" -v "$(pwd):/app" ubuntu:22.04 /app/"$BINARIO" > /dev/null 2>&1
+sudo docker run -d --rm --name "$CONTAINER_NAME" -w /app $QEMU_MOUNT --net=host --memory="$MEM_LIMIT_RAW" --memory-swap="$MEM_LIMIT_RAW" -v "$(pwd):/app" ubuntu:22.04 $CMD_PREFIX/app/"$BINARIO" > /dev/null 2>&1
 
 sleep 0.2
 PID=$(sudo docker inspect -f '{{.State.Pid}}' "$CONTAINER_NAME" 2>/dev/null)
@@ -91,7 +105,7 @@ for ((i=1; i<=$((DURACION * 2)); i++)); do
     RAM_RAW=$(echo "$STATS" | awk '{print $1}')
 
     RAM_USED=$(echo "$RAM_RAW" | awk '{
-        v=$1; sub(/[A-Za-z]+/, "", v); u=$1; gsub(/[0-9.]/, "", u);
+        v=$1; gsub(/,/, ".", v); sub(/[A-Za-z]+/, "", v); u=$1; gsub(/[0-9.]/, "", u);
         if (u ~ /GiB|GB/) print v * 1024;
         else if (u ~ /KiB|KB/) print v / 1024;
         else if (u ~ /B$/ && u !~ /KB|MB|GB|KiB|MiB|GiB/) print v / (1024*1024);
@@ -100,13 +114,12 @@ for ((i=1; i<=$((DURACION * 2)); i++)); do
 
     RAM_MAX=$(awk "BEGIN {if ($RAM_USED > $RAM_MAX) print $RAM_USED; else print $RAM_MAX}")
 
-    # Leer telemetría directa generada por Go
     UCA_ACTIVE=0
     NET_TX="0.0000"
     NET_RX="0.0000"
 
     if [ -f "uca_stats.txt" ]; then
-        STATS_INTERNAL=$(cat uca_stats.txt 2>/dev/null)
+        STATS_INTERNAL=$(cat uca_stats.txt 2>/dev/null | tr ',' '.')
         UCA_READ=$(echo "$STATS_INTERNAL" | cut -d'|' -f1)
         TX_READ=$(echo "$STATS_INTERNAL" | cut -d'|' -f2)
         RX_READ=$(echo "$STATS_INTERNAL" | cut -d'|' -f3)

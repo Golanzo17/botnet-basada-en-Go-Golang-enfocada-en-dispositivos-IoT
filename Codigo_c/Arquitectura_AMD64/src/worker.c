@@ -46,47 +46,49 @@ static void *worker_thread_func(void *arg) {
     int iter = 0;
 
     while (*keep_running) {
-        // Instrumentación de Métrica 3 (UCA): inicio de unidad de trabajo concurrente activa
-        long cur_uca = atomic_fetch_add(&telemetry->uca_active, 1) + 1;
+        // Instrumentación de Métrica 3 (UCA): inicio de unidades de trabajo concurrentes activas
+        long cur_uca = atomic_fetch_add(&telemetry->uca_active, slots) + slots;
         telemetry_update_uca_max(telemetry, cur_uca);
 
-        // A. ASIGNACIÓN Y LIBERACIÓN DINÁMICA MANUAL (Contraste con el GC de Go)
-        size_t buffer_size = 4096 + (size_t)(rand_r(&seed) % 4096);
-        uint8_t *dynamic_buf = (uint8_t *)malloc(buffer_size);
-        if (dynamic_buf) {
-            for (size_t b = 0; b < buffer_size; b++) {
-                dynamic_buf[b] = (uint8_t)((iter + b) % 256);
+        for (int s = 0; s < slots && *keep_running; s++) {
+            // A. ASIGNACIÓN Y LIBERACIÓN DINÁMICA MANUAL (Contraste con el GC de Go)
+            size_t buffer_size = 4096 + (size_t)(rand_r(&seed) % 4096);
+            uint8_t *dynamic_buf = (uint8_t *)malloc(buffer_size);
+            if (dynamic_buf) {
+                for (size_t b = 0; b < buffer_size; b++) {
+                    dynamic_buf[b] = (uint8_t)((iter + b) % 256);
+                }
+                sha256_compute(dynamic_buf, buffer_size, digest);
+                free(dynamic_buf);
+                atomic_fetch_add(&telemetry->manual_frees, 1);
             }
-            sha256_compute(dynamic_buf, buffer_size, digest);
-            free(dynamic_buf);
-            atomic_fetch_add(&telemetry->manual_frees, 1);
+
+            // B. CÓMPUTO INTENSIVO DE CPU (SHA-256 idéntico al cliente Go)
+            for (int k = 0; k < cfg->cpu_loop_work; k++) {
+                sha256_compute((const uint8_t *)payload_str, (size_t)payload_len, digest);
+            }
+            iter++;
+
+            // C. SELECCIÓN DE OBJETIVO (exclusivamente servidor mock local por defecto)
+            int is_unreachable = (cfg->unreachable_ratio > 0) &&
+                                 ((rand_r(&seed) % 100) < cfg->unreachable_ratio);
+            const char *target_ip = cfg->target_host;
+            int target_port = cfg->base_port;
+
+            if (is_unreachable) {
+                target_ip = cfg->unreachable_host;
+                target_port = cfg->unreachable_port;
+                atomic_fetch_add(&telemetry->syn_sent_dials, 1);
+            }
+
+            // D. INTENTO DE CONEXIÓN TCP NO BLOQUEANTE
+            network_dial_tcp_timeout(target_ip, target_port, cfg->dial_timeout_ms,
+                                     (const uint8_t *)payload_str, (size_t)payload_len,
+                                     telemetry);
         }
 
-        // B. CÓMPUTO INTENSIVO DE CPU (SHA-256 idéntico al cliente Go)
-        for (int k = 0; k < cfg->cpu_loop_work; k++) {
-            sha256_compute((const uint8_t *)payload_str, (size_t)payload_len, digest);
-        }
-        iter++;
-
-        // C. SELECCIÓN DE OBJETIVO (exclusivamente servidor mock local por defecto)
-        int is_unreachable = (cfg->unreachable_ratio > 0) &&
-                             ((rand_r(&seed) % 100) < cfg->unreachable_ratio);
-        const char *target_ip = cfg->target_host;
-        int target_port = cfg->base_port;
-
-        if (is_unreachable) {
-            target_ip = cfg->unreachable_host;
-            target_port = cfg->unreachable_port;
-            atomic_fetch_add(&telemetry->syn_sent_dials, 1);
-        }
-
-        // D. INTENTO DE CONEXIÓN TCP NO BLOQUEANTE
-        network_dial_tcp_timeout(target_ip, target_port, cfg->dial_timeout_ms,
-                                 (const uint8_t *)payload_str, (size_t)payload_len,
-                                 telemetry);
-
-        // Fin del ciclo activo de esta unidad concurrente antes de la pausa
-        atomic_fetch_sub(&telemetry->uca_active, 1);
+        // Fin del ciclo activo de estas unidades concurrentes antes de la pausa
+        atomic_fetch_sub(&telemetry->uca_active, slots);
 
         // E. PAUSA DE CICLO
         if (cfg->worker_delay_us > 0) {

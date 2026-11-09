@@ -42,9 +42,9 @@ int config_parse(Config *cfg, int argc, char *argv[])
     /* ---- Valores por defecto ---- */
     cfg->idle_sec   = IDLE_DURATION;
     cfg->heap_mb    = 2;
-    cfg->total_uca  = 64;
-    cfg->workers    = 4;
-    cfg->slots      = 16; /* 4 workers * 16 slots = 64 UCA concurrentes */
+    cfg->total_uca  = 4000;
+    cfg->workers    = 16;
+    cfg->slots      = 250; /* 16 workers * 250 slots = 4000 UCA concurrentes */
     cfg->stack_kb   = 128;
     cfg->port       = DEFAULT_PORT;
     cfg->addr       = NULL;
@@ -64,14 +64,14 @@ int config_parse(Config *cfg, int argc, char *argv[])
     /* ---- Validaciones básicas ---- */
     if (cfg->idle_sec < 0)  cfg->idle_sec = IDLE_DURATION;
     if (cfg->heap_mb  < 0)  cfg->heap_mb  = 2;
-    if (cfg->total_uca <= 0) cfg->total_uca = 64;
+    if (cfg->total_uca <= 0) cfg->total_uca = 4000;
 
-    /* Distribuir UCA entre workers (4 hilos con N slots epoll cada uno) */
-    if (cfg->total_uca < 4) {
+    /* Distribuir UCA entre workers (16 hilos con N slots epoll cada uno) */
+    if (cfg->total_uca < 16) {
         cfg->workers = 1;
         cfg->slots   = cfg->total_uca;
     } else {
-        cfg->workers = 4;
+        cfg->workers = 16;
         cfg->slots   = cfg->total_uca / cfg->workers;
         if (cfg->slots <= 0) cfg->slots = 1;
         if (cfg->slots > MAX_SLOTS) cfg->slots = MAX_SLOTS;

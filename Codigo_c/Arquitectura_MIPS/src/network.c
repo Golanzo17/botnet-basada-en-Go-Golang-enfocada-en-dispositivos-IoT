@@ -178,9 +178,12 @@ int net_slot_connect(NetPool *pool, Slot *slot)
         return -1;
     }
 
-    /* TCP_NODELAY: reduce latencia en MIPS embebido */
+    /* TCP_NODELAY y reutilización rápida */
     int one = 1;
     setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    struct linger sl = { .l_onoff = 1, .l_linger = 0 };
+    setsockopt(fd, SOL_SOCKET, SO_LINGER, &sl, sizeof(sl));
 
     /* Iniciar conexión async */
     int ret = connect(fd, pool->cfg->addr->ai_addr,
